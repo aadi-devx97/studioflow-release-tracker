@@ -231,6 +231,7 @@ export function LibraryView({
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onChangeFilters({ ...filters, medium: opt.value })}
                   className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                     active
@@ -339,9 +340,8 @@ export function LibraryView({
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)]">
                   {filteredReleases.map((release) => {
-                    const { completed, total, percent } = getDeliverableStats(
-                      release.deliverables,
-                    );
+                    const { completed, total, percent, hasDeliverables } =
+                      getDeliverableStats(release.deliverables, release.status);
                     return (
                       <tr
                         key={release.id}
@@ -349,7 +349,15 @@ export function LibraryView({
                         className="group cursor-pointer transition-colors hover:bg-[var(--bg-subtle)]/50"
                       >
                         <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectRelease(release.id);
+                            }}
+                            aria-label={`Open details for ${release.catalogCode} ${release.title}`}
+                            className="flex w-full items-center gap-3 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]"
+                          >
                             <CoverMark
                               variant={release.coverVariant}
                               medium={release.medium}
@@ -374,7 +382,7 @@ export function LibraryView({
                                 )}
                               </p>
                             </div>
-                          </div>
+                          </button>
                         </td>
 
                         <td className="px-3 py-3 whitespace-nowrap">
@@ -385,7 +393,7 @@ export function LibraryView({
                           className="px-3 py-3 whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="relative inline-flex items-center">
+                          <div className="relative inline-flex items-center rounded-full focus-within:ring-2 focus-within:ring-[var(--accent-primary)] focus-within:ring-offset-1 focus-within:ring-offset-[var(--bg-surface)]">
                             <StatusBadge status={release.status} compact />
                             <select
                               aria-label={`Change status for ${release.title}`}
@@ -422,15 +430,22 @@ export function LibraryView({
                         <td className="px-3 py-3 whitespace-nowrap">
                           <div className="w-24">
                             <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
-                              <span>
-                                {completed}/{total}
-                              </span>
-                              <span>{percent}%</span>
+                              {hasDeliverables ? (
+                                <>
+                                  <span>
+                                    {completed}/{total}
+                                  </span>
+                                  <span>{percent}%</span>
+                                </>
+                              ) : (
+                                <span className="text-[var(--text-muted)]">No checklist</span>
+                              )}
                             </div>
                             <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                               <div
                                 className={`h-full rounded-full ${
-                                  release.status === 'released' || percent === 100
+                                  release.status === 'released' ||
+                                  (hasDeliverables && percent === 100)
                                     ? 'bg-[#467A51] dark:bg-[#8CC096]'
                                     : 'bg-[var(--accent-primary)]'
                                 }`}

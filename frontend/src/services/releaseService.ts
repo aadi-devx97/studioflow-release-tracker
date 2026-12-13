@@ -8,7 +8,11 @@ import {
   STATUS_ORDER,
   type UpdateReleaseInput,
 } from '../types/release';
-import { generateNextCatalogCode } from '../utils/releaseUtils';
+import {
+  createUniqueId,
+  generateNextCatalogCode,
+  isValidCalendarDate,
+} from '../utils/releaseUtils';
 
 const STORAGE_KEY = 'studioflow_releases_v1';
 
@@ -58,7 +62,7 @@ function isValidDeliverable(value: unknown): value is Deliverable {
   );
 }
 
-function isValidRelease(value: unknown): value is Release {
+export function isValidRelease(value: unknown): value is Release {
   if (!isRecord(value)) return false;
 
   return (
@@ -71,7 +75,7 @@ function isValidRelease(value: unknown): value is Release {
     VALID_STATUSES.has(value.status) &&
     typeof value.lead === 'string' &&
     typeof value.targetDate === 'string' &&
-    /^\d{4}-\d{2}-\d{2}$/.test(value.targetDate) &&
+    isValidCalendarDate(value.targetDate) &&
     Array.isArray(value.channels) &&
     value.channels.every((ch) => typeof ch === 'string' && VALID_CHANNELS.has(ch)) &&
     Array.isArray(value.aiTools) &&
@@ -196,11 +200,16 @@ function readReleasesFromStorage(): Release[] {
   return parsed;
 }
 
-function createId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `rel-${crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `rel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+// Serialize write operations so concurrent async mutations cannot interleave stale reads.
+let writeQueue: Promise<void> = Promise.resolve();
+
+function enqueueMutation<T>(task: () => T | Promise<T>): Promise<T> {
+  const result = writeQueue.then(() => task());
+  writeQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
 }
 
 /**
@@ -212,63 +221,71 @@ export const releaseService: ReleaseService = {
     return readReleasesFromStorage();
   },
 
-  async create(input: CreateReleaseInput): Promise<Release> {
-    const existing = readReleasesFromStorage();
-    const now = new Date().toISOString();
-    const newRelease: Release = {
-      ...input,
-      id: createId(),
-      catalogCode: input.catalogCode?.trim() || generateNextCatalogCode(existing),
-      createdAt: now,
-      updatedAt: now,
-    };
-    if (!isValidRelease(newRelease)) {
-      throw new ReleaseStorageError(
-        'WRITE_FAILED',
-        'Cannot save release because required release fields are invalid.',
-      );
-    }
-    const updated = [newRelease, ...existing];
-    writeReleasesToStorage(updated);
-    return newRelease;
+  create(input: CreateReleaseInput): Promise<Release> {
+    return enqueueMutation(() => {
+      const existing = readReleasesFromStorage();
+      const now = new Date().toISOString();
+      const newRelease: Release = {
+        ...input,
+        id: createUniqueId('rel'),
+        catalogCode: input.catalogCode?.trim() || generateNextCatalogCode(existing),
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (!isValidRelease(newRelease)) {
+        throw new ReleaseStorageError(
+          'WRITE_FAILED',
+          'Cannot save release because required release fields are invalid.',
+        );
+      }
+      const updated = [newRelease, ...existing];
+      writeReleasesToStorage(updated);
+      return newRelease;
+    });
   },
 
-  async update(id: string, patch: UpdateReleaseInput): Promise<Release> {
-    const existing = readReleasesFromStorage();
-    const index = existing.findIndex((r) => r.id === id);
-    if (index === -1) {
-      throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
-    }
-    const updatedRelease: Release = {
-      ...existing[index],
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    if (!isValidRelease(updatedRelease)) {
-      throw new ReleaseStorageError(
-        'WRITE_FAILED',
-        'Cannot update release because resulting release fields are invalid.',
-      );
-    }
-    const next = [...existing];
-    next[index] = updatedRelease;
-    writeReleasesToStorage(next);
-    return updatedRelease;
+  update(id: string, patch: UpdateReleaseInput): Promise<Release> {
+    return enqueueMutation(() => {
+      const existing = readReleasesFromStorage();
+      const index = existing.findIndex((r) => r.id === id);
+      if (index === -1) {
+        throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
+      }
+      const updatedRelease: Release = {
+        ...existing[index],
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      if (!isValidRelease(updatedRelease)) {
+        throw new ReleaseStorageError(
+          'WRITE_FAILED',
+          'Cannot update release because resulting release fields are invalid.',
+        );
+      }
+      const next = [...existing];
+      next[index] = updatedRelease;
+      writeReleasesToStorage(next);
+      return updatedRelease;
+    });
   },
 
-  async remove(id: string): Promise<void> {
-    const existing = readReleasesFromStorage();
-    const exists = existing.some((r) => r.id === id);
-    if (!exists) {
-      throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
-    }
-    const next = existing.filter((r) => r.id !== id);
-    writeReleasesToStorage(next);
+  remove(id: string): Promise<void> {
+    return enqueueMutation(() => {
+      const existing = readReleasesFromStorage();
+      const exists = existing.some((r) => r.id === id);
+      if (!exists) {
+        throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
+      }
+      const next = existing.filter((r) => r.id !== id);
+      writeReleasesToStorage(next);
+    });
   },
 
-  async resetDemo(): Promise<Release[]> {
-    const seeded = createSeedReleases();
-    writeReleasesToStorage(seeded);
-    return seeded;
+  resetDemo(): Promise<Release[]> {
+    return enqueueMutation(() => {
+      const seeded = createSeedReleases();
+      writeReleasesToStorage(seeded);
+      return seeded;
+    });
   },
 };

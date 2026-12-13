@@ -13,6 +13,7 @@ interface AppShellProps {
   onOpenCreate: () => void;
   onResetDemo: () => void;
   feedbackMessage: string | null;
+  feedbackTone?: 'default' | 'error';
   children: React.ReactNode;
 }
 
@@ -25,6 +26,7 @@ export function AppShell({
   onOpenCreate,
   onResetDemo,
   feedbackMessage,
+  feedbackTone = 'default',
   children,
 }: AppShellProps) {
   return (
@@ -36,7 +38,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => onChangeView('dashboard')}
-              className="flex items-center gap-2.5 text-left focus:outline-none"
+              className="flex items-center gap-2.5 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-surface)]"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--text-primary)] font-mono text-xs font-medium text-[var(--bg-surface)]">
                 SF
@@ -58,6 +60,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onChangeView('dashboard')}
+                aria-current={activeView === 'dashboard' ? 'page' : undefined}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                   activeView === 'dashboard'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -69,6 +72,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => onChangeView('library')}
+                aria-current={activeView === 'library' ? 'page' : undefined}
                 className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                   activeView === 'library'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -153,9 +157,13 @@ export function AppShell({
       {/* Subtle Bottom Feedback Pill */}
       {feedbackMessage && (
         <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 rounded-lg border border-[var(--border-strong)] bg-[var(--text-primary)] px-3.5 py-2 text-xs font-medium text-[var(--bg-surface)]"
+          role={feedbackTone === 'error' ? 'alert' : 'status'}
+          aria-live={feedbackTone === 'error' ? 'assertive' : 'polite'}
+          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3.5 py-2 text-xs font-medium shadow-md ${
+            feedbackTone === 'error'
+              ? 'border-[#C86A54] bg-[#A33B20] text-white dark:border-[#6A392C] dark:bg-[#3A1E17] dark:text-[#F7B7A6]'
+              : 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-surface)]'
+          }`}
         >
           {feedbackMessage}
         </div>

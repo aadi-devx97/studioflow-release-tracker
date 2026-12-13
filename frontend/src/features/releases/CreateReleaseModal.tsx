@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   ALL_CHANNELS,
   type CreateReleaseInput,
@@ -11,6 +12,7 @@ import {
   STATUS_LABELS,
   STATUS_ORDER,
 } from '../../types/release';
+import { createUniqueId, isValidCalendarDate } from '../../utils/releaseUtils';
 
 interface CreateReleaseModalProps {
   existingCount: number;
@@ -41,14 +43,19 @@ export function CreateReleaseModal({
   const [toolsText, setToolsText] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useDialogA11y({
+    isOpen: true,
+    containerRef: dialogRef,
+    initialFocusRef: titleInputRef,
+    onEscape: () => {
+      if (!isSubmitting) onClose();
+    },
+  });
 
   const toggleChannel = (channel: DistributionChannel) => {
     setChannels((prev) =>
@@ -58,18 +65,21 @@ export function CreateReleaseModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     if (!title.trim()) {
       setError('Please enter a release title.');
+      titleInputRef.current?.focus();
       return;
     }
-    if (!targetDate) {
-      setError('Please select a target release date.');
+    if (!isValidCalendarDate(targetDate)) {
+      setError('Please select a valid target release date.');
       return;
     }
 
     const defaultLabels = DEFAULT_DELIVERABLES_BY_MEDIUM[medium];
-    const deliverables = defaultLabels.map((label, idx) => ({
-      id: `del-${Date.now().toString(36)}-${idx}`,
+    const deliverables = defaultLabels.map((label) => ({
+      id: createUniqueId('del'),
       label,
       completed: status === 'released',
     }));
@@ -79,33 +89,50 @@ export function CreateReleaseModal({
       .map((s) => s.trim())
       .filter(Boolean);
 
-    await onCreate({
-      title: title.trim(),
-      medium,
-      status,
-      lead: lead.trim() || 'Studio Team',
-      targetDate,
-      channels,
-      aiTools,
-      deliverables,
-      coverVariant: existingCount % 6,
-      notes: notes.trim(),
-    });
+    setError(null);
+    setIsSubmitting(true);
+
+    try {
+      await onCreate({
+        title: title.trim(),
+        medium,
+        status,
+        lead: lead.trim() || 'Studio Team',
+        targetDate,
+        channels,
+        aiTools,
+        deliverables,
+        coverVariant: existingCount % 6,
+        notes: notes.trim(),
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to save the new release. Please try again.';
+      setError(message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
-        onClick={onClose}
+        onClick={() => {
+          if (!isSubmitting) onClose();
+        }}
         className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
         aria-hidden="true"
       />
 
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-release-title"
-        className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl"
+        tabIndex={-1}
+        className="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl focus:outline-none"
       >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-4">
           <div>
@@ -122,8 +149,9 @@ export function CreateReleaseModal({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close modal"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -131,7 +159,10 @@ export function CreateReleaseModal({
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {error && (
-            <div className="rounded-lg border border-[#E8C4B9] bg-[#F7E3DD] px-3 py-2 text-xs text-[#A33B20] dark:border-[#4D2D24] dark:bg-[#341E18] dark:text-[#F29C85]">
+            <div
+              role="alert"
+              className="rounded-lg border border-[#E8C4B9] bg-[#F7E3DD] px-3 py-2 text-xs text-[#A33B20] dark:border-[#4D2D24] dark:bg-[#341E18] dark:text-[#F29C85]"
+            >
               {error}
             </div>
           )}
@@ -144,13 +175,14 @@ export function CreateReleaseModal({
               Release Title *
             </label>
             <input
+              ref={titleInputRef}
               id="new-title"
               type="text"
-              autoFocus
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              disabled={isSubmitting}
               placeholder="e.g. Neon Monolith, Velvet Static (EP)"
-              className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -166,7 +198,8 @@ export function CreateReleaseModal({
                 id="new-medium"
                 value={medium}
                 onChange={(e) => setMedium(e.target.value as ReleaseMedium)}
-                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                disabled={isSubmitting}
+                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
               >
                 {(Object.keys(MEDIUM_LABELS) as ReleaseMedium[]).map((m) => (
                   <option key={m} value={m}>
@@ -187,7 +220,8 @@ export function CreateReleaseModal({
                 id="new-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as ReleaseStatus)}
-                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                disabled={isSubmitting}
+                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
               >
                 {STATUS_ORDER.map((s) => (
                   <option key={s} value={s}>
@@ -209,8 +243,9 @@ export function CreateReleaseModal({
                 type="text"
                 value={lead}
                 onChange={(e) => setLead(e.target.value)}
+                disabled={isSubmitting}
                 placeholder="e.g. Mira Solis"
-                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
               />
             </div>
 
@@ -226,7 +261,8 @@ export function CreateReleaseModal({
                 type="date"
                 value={targetDate}
                 onChange={(e) => setTargetDate(e.target.value)}
-                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                disabled={isSubmitting}
+                className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
               />
             </div>
           </div>
@@ -235,15 +271,17 @@ export function CreateReleaseModal({
             <span className="block text-xs font-medium text-[var(--text-primary)]">
               Distribution Channels
             </span>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Distribution channels">
               {ALL_CHANNELS.map((channel) => {
                 const selected = channels.includes(channel);
                 return (
                   <button
                     key={channel}
                     type="button"
+                    aria-pressed={selected}
+                    disabled={isSubmitting}
                     onClick={() => toggleChannel(channel)}
-                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
                       selected
                         ? 'border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--bg-surface)]'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
@@ -268,8 +306,9 @@ export function CreateReleaseModal({
               type="text"
               value={toolsText}
               onChange={(e) => setToolsText(e.target.value)}
+              disabled={isSubmitting}
               placeholder="Runway Gen-4, Suno Studio, ElevenLabs"
-              className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -285,8 +324,9 @@ export function CreateReleaseModal({
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
+              disabled={isSubmitting}
               placeholder="Brief creative direction or release notes..."
-              className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -303,15 +343,17 @@ export function CreateReleaseModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-lg border border-[var(--border-subtle)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+              disabled={isSubmitting}
+              className="h-9 rounded-lg border border-[var(--border-subtle)] px-3.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="h-9 rounded-lg bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              disabled={isSubmitting}
+              className="h-9 rounded-lg bg-[var(--accent-primary)] px-4 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-60"
             >
-              Create Release
+              {isSubmitting ? 'Creating...' : 'Create Release'}
             </button>
           </div>
         </form>

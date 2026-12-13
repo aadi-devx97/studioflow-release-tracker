@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell, type AppView } from './components/AppShell';
+import { ResetDemoModal } from './components/ResetDemoModal';
 import { DashboardView } from './features/dashboard/DashboardView';
 import { LibraryView } from './features/library/LibraryView';
 import { CreateReleaseModal } from './features/releases/CreateReleaseModal';
@@ -46,18 +47,27 @@ export function App() {
   const [filters, setFilters] = useState<ReleaseFilterState>(INITIAL_FILTERS);
   const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetModalError, setResetModalError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    tone: 'default' | 'error';
+  } | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
 
-  const showFeedback = useCallback((message: string) => {
-    setFeedbackMessage(message);
-    if (feedbackTimerRef.current) {
-      window.clearTimeout(feedbackTimerRef.current);
-    }
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setFeedbackMessage(null);
-    }, 3200);
-  }, []);
+  const showFeedback = useCallback(
+    (message: string, tone: 'default' | 'error' = 'default') => {
+      setFeedback({ message, tone });
+      if (feedbackTimerRef.current) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setFeedback(null);
+      }, 3200);
+    },
+    [],
+  );
 
   useEffect(() => {
     return () => {
@@ -74,12 +84,12 @@ export function App() {
 
   const handleOpenLibrary = useCallback(
     (timeframe: 'all' | 'upcoming' | 'past' = 'all') => {
-      setFilters((prev) => ({
-        ...prev,
+      setFilters({
+        ...INITIAL_FILTERS,
         timeframe,
         sortBy: 'targetDate',
         sortDir: timeframe === 'past' ? 'desc' : 'asc',
-      }));
+      });
       setActiveView('library');
     },
     [],
@@ -87,27 +97,19 @@ export function App() {
 
   const handleCreate = useCallback(
     async (input: CreateReleaseInput) => {
-      try {
-        const created = await createRelease(input);
-        setIsCreateOpen(false);
-        setSelectedReleaseId(created.id);
-        showFeedback(`Created ${created.catalogCode} · ${created.title}`);
-      } catch (err) {
-        showFeedback(getErrorMessage(err, 'Unable to create release.'));
-      }
+      const created = await createRelease(input);
+      setIsCreateOpen(false);
+      setSelectedReleaseId(created.id);
+      showFeedback(`Created ${created.catalogCode} · ${created.title}`);
     },
     [createRelease, showFeedback],
   );
 
   const handleUpdate = useCallback(
     async (id: string, patch: UpdateReleaseInput) => {
-      try {
-        await updateRelease(id, patch);
-        if (patch.status) {
-          showFeedback(`Stage updated to ${STATUS_LABELS[patch.status]}`);
-        }
-      } catch (err) {
-        showFeedback(getErrorMessage(err, 'Unable to save release changes.'));
+      await updateRelease(id, patch);
+      if (patch.status) {
+        showFeedback(`Stage updated to ${STATUS_LABELS[patch.status]}`);
       }
     },
     [updateRelease, showFeedback],
@@ -115,37 +117,48 @@ export function App() {
 
   const handleQuickStatusChange = useCallback(
     (id: string, status: ReleaseStatus) => {
-      void handleUpdate(id, { status });
+      void handleUpdate(id, { status }).catch((err: unknown) => {
+        showFeedback(getErrorMessage(err, 'Unable to update stage.'), 'error');
+      });
     },
-    [handleUpdate],
+    [handleUpdate, showFeedback],
   );
 
   const handleDelete = useCallback(
     async (id: string) => {
       const target = releases.find((r) => r.id === id);
-      try {
-        await deleteRelease(id);
-        setSelectedReleaseId(null);
-        showFeedback(
-          target ? `Deleted ${target.catalogCode} · ${target.title}` : 'Release deleted',
-        );
-      } catch (err) {
-        showFeedback(getErrorMessage(err, 'Unable to delete release.'));
-      }
+      await deleteRelease(id);
+      setSelectedReleaseId(null);
+      showFeedback(
+        target ? `Deleted ${target.catalogCode} · ${target.title}` : 'Release deleted',
+      );
     },
     [deleteRelease, releases, showFeedback],
   );
 
-  const handleResetDemo = useCallback(async () => {
+  const openResetConfirmation = useCallback(() => {
+    setResetModalError(null);
+    setIsResetModalOpen(true);
+  }, []);
+
+  const handleConfirmResetDemo = useCallback(async () => {
+    if (isResetting) return;
+    setIsResetting(true);
+    setResetModalError(null);
     try {
       await resetDemo();
+      setIsResetModalOpen(false);
       setSelectedReleaseId(null);
       setFilters(INITIAL_FILTERS);
       showFeedback('Demo studio catalog restored');
     } catch (err) {
-      showFeedback(getErrorMessage(err, 'Unable to restore demo catalog.'));
+      const message = getErrorMessage(err, 'Unable to restore demo catalog.');
+      setResetModalError(message);
+      showFeedback(message, 'error');
+    } finally {
+      setIsResetting(false);
     }
-  }, [resetDemo, showFeedback]);
+  }, [isResetting, resetDemo, showFeedback]);
 
   return (
     <AppShell
@@ -155,8 +168,9 @@ export function App() {
       theme={theme}
       onToggleTheme={toggleTheme}
       onOpenCreate={() => setIsCreateOpen(true)}
-      onResetDemo={() => void handleResetDemo()}
-      feedbackMessage={feedbackMessage}
+      onResetDemo={openResetConfirmation}
+      feedbackMessage={feedback?.message ?? null}
+      feedbackTone={feedback?.tone ?? 'default'}
     >
       {actionError && !error && (
         <div
@@ -187,8 +201,9 @@ export function App() {
               </span>
               <button
                 type="button"
-                onClick={() => void handleResetDemo()}
-                className="rounded-lg bg-[#A33B20] px-3 py-1.5 font-semibold text-white hover:opacity-90 dark:bg-[#F29C85] dark:text-[#1A1917]"
+                disabled={isResetting}
+                onClick={openResetConfirmation}
+                className="rounded-lg bg-[#A33B20] px-3 py-1.5 font-semibold text-white hover:opacity-90 disabled:opacity-60 dark:bg-[#F29C85] dark:text-[#1A1917]"
               >
                 Reset Demo Data
               </button>
@@ -235,6 +250,16 @@ export function App() {
           existingCount={releases.length}
           onClose={() => setIsCreateOpen(false)}
           onCreate={handleCreate}
+        />
+      )}
+
+      {isResetModalOpen && (
+        <ResetDemoModal
+          releaseCount={releases.length}
+          isSubmitting={isResetting}
+          error={resetModalError}
+          onClose={() => setIsResetModalOpen(false)}
+          onConfirm={handleConfirmResetDemo}
         />
       )}
     </AppShell>

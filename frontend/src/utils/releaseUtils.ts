@@ -6,11 +6,40 @@ import {
   STATUS_ORDER,
 } from '../types/release';
 
-export function getDeliverableStats(deliverables: Deliverable[]) {
+let idSequence = 0;
+
+export function createUniqueId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  idSequence = (idSequence + 1) % 100000;
+  return `${prefix}-${Date.now().toString(36)}-${idSequence.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function isValidCalendarDate(isoDate: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return false;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return (
+    parsed.getFullYear() === y &&
+    parsed.getMonth() === m - 1 &&
+    parsed.getDate() === d
+  );
+}
+
+export function getDeliverableStats(
+  deliverables: Deliverable[],
+  status?: ReleaseStatus,
+) {
   const total = deliverables.length;
   const completed = deliverables.filter((d) => d.completed).length;
-  const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
-  return { completed, total, percent };
+  const hasDeliverables = total > 0;
+  const percent = hasDeliverables
+    ? Math.round((completed / total) * 100)
+    : status === 'released'
+      ? 100
+      : 0;
+  return { completed, total, percent, hasDeliverables };
 }
 
 function parseLocalDate(isoDate: string): Date {
@@ -24,9 +53,8 @@ function getTodayMidnight(): Date {
 }
 
 export function formatShortDate(isoDate: string): string {
-  if (!isoDate) return 'TBD';
+  if (!isoDate || !isValidCalendarDate(isoDate)) return isoDate || 'TBD';
   const date = parseLocalDate(isoDate);
-  if (Number.isNaN(date.getTime())) return isoDate;
   return date.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -50,6 +78,9 @@ export function getDueMeta(
   if (status === 'released') {
     return { label: 'Shipped', urgency: 'released' };
   }
+  if (!isValidCalendarDate(isoDate)) {
+    return { label: 'Invalid date', urgency: 'normal' };
+  }
   const diff = getDayDiffFromToday(isoDate);
   if (diff < 0) {
     return { label: `Overdue ${Math.abs(diff)}d`, urgency: 'overdue' };
@@ -67,13 +98,17 @@ export function getDueMeta(
 }
 
 export function isDueWithinDays(release: Release, days: number): boolean {
-  if (release.status === 'released') return false;
+  if (release.status === 'released' || !isValidCalendarDate(release.targetDate)) {
+    return false;
+  }
   const diff = getDayDiffFromToday(release.targetDate);
   return diff >= 0 && diff <= days;
 }
 
 export function isOverdue(release: Release): boolean {
-  if (release.status === 'released') return false;
+  if (release.status === 'released' || !isValidCalendarDate(release.targetDate)) {
+    return false;
+  }
   return getDayDiffFromToday(release.targetDate) < 0;
 }
 
@@ -133,8 +168,8 @@ export function filterAndSortReleases(
         return (STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status)) * dir;
       case 'readiness':
         return (
-          (getDeliverableStats(a.deliverables).percent -
-            getDeliverableStats(b.deliverables).percent) *
+          (getDeliverableStats(a.deliverables, a.status).percent -
+            getDeliverableStats(b.deliverables, b.status).percent) *
           dir
         );
       case 'targetDate':

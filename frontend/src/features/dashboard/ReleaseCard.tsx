@@ -9,7 +9,10 @@ interface ReleaseCardProps {
 }
 
 export function ReleaseCard({ release, onSelect }: ReleaseCardProps) {
-  const { completed, total, percent } = getDeliverableStats(release.deliverables);
+  const { completed, total, percent, hasDeliverables } = getDeliverableStats(
+    release.deliverables,
+    release.status,
+  );
   const visibleChannels = release.channels.slice(0, 2);
   const extraChannels = release.channels.length - visibleChannels.length;
 
@@ -54,13 +57,13 @@ export function ReleaseCard({ release, onSelect }: ReleaseCardProps) {
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[var(--text-muted)]">Deliverables</span>
             <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-              {completed}/{total} ({percent}%)
+              {hasDeliverables ? `${completed}/${total} (${percent}%)` : 'No checklist'}
             </span>
           </div>
           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
             <div
               className={`h-full rounded-full transition-all duration-200 ${
-                release.status === 'released' || percent === 100
+                release.status === 'released' || (hasDeliverables && percent === 100)
                   ? 'bg-[#467A51] dark:bg-[#8CC096]'
                   : 'bg-[var(--accent-primary)]'
               }`}

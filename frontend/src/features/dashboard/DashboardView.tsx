@@ -35,14 +35,16 @@ export function DashboardView({
     const overdueCount = activeItems.filter((r) => isOverdue(r)).length;
     const scheduledCount = activeItems.filter((r) => r.status === 'scheduled').length;
 
+    const activeWithChecklist = activeItems.filter((item) => item.deliverables.length > 0);
     const avgReadiness =
-      activeItems.length === 0
+      activeWithChecklist.length === 0
         ? 0
         : Math.round(
-            activeItems.reduce(
-              (acc, item) => acc + getDeliverableStats(item.deliverables).percent,
+            activeWithChecklist.reduce(
+              (acc, item) =>
+                acc + getDeliverableStats(item.deliverables, item.status).percent,
               0,
-            ) / activeItems.length,
+            ) / activeWithChecklist.length,
           );
 
     return {
@@ -127,7 +129,7 @@ export function DashboardView({
           <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
             {stats.overdueCount > 0 ? (
               <span className="font-medium text-[var(--accent-text)]">
-                {stats.overdueCount} overdue needs review
+                {stats.overdueCount} overdue · review slate
               </span>
             ) : (
               'On schedule across slate'
@@ -227,7 +229,7 @@ export function DashboardView({
               Recently Released
             </h2>
             <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-              {past.length}
+              {past.length > 3 ? `Latest 3 of ${past.length}` : past.length}
             </span>
           </div>
           {past.length > 0 && (

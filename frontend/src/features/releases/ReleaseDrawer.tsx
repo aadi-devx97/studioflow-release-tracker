@@ -1,6 +1,7 @@
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { CoverMark, DueBadge, StatusBadge } from '../../components/ui';
+import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
   ALL_CHANNELS,
   type DistributionChannel,
@@ -12,13 +13,25 @@ import {
   STATUS_ORDER,
   type UpdateReleaseInput,
 } from '../../types/release';
-import { formatShortDate, getDeliverableStats } from '../../utils/releaseUtils';
+import {
+  createUniqueId,
+  formatShortDate,
+  getDeliverableStats,
+  isValidCalendarDate,
+} from '../../utils/releaseUtils';
 
 interface ReleaseDrawerProps {
   release: Release;
   onClose: () => void;
   onUpdate: (id: string, patch: UpdateReleaseInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+}
+
+function parseTools(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 export function ReleaseDrawer({
@@ -31,82 +44,232 @@ export function ReleaseDrawer({
   const [leadDraft, setLeadDraft] = useState(release.lead);
   const [notesDraft, setNotesDraft] = useState(release.notes);
   const [toolsDraft, setToolsDraft] = useState(release.aiTools.join(', '));
+  const [dateDraft, setDateDraft] = useState(release.targetDate);
   const [newDeliverable, setNewDeliverable] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [dateHint, setDateHint] = useState<string | null>(null);
+  const [pendingDeliverableWarn, setPendingDeliverableWarn] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSavingOnClose, setIsSavingOnClose] = useState(false);
 
-  const { completed, total, percent } = getDeliverableStats(release.deliverables);
+  const drawerRef = useRef<HTMLElement>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  const hasUnsavedDrafts =
+    titleDraft.trim() !== release.title ||
+    leadDraft.trim() !== release.lead ||
+    notesDraft !== release.notes ||
+    parseTools(toolsDraft).join(', ') !== release.aiTools.join(', ') ||
+    (isValidCalendarDate(dateDraft) && dateDraft !== release.targetDate);
+
+  const applyUpdate = useCallback(
+    async (patch: UpdateReleaseInput): Promise<boolean> => {
+      setDrawerError(null);
+      try {
+        await onUpdate(release.id, patch);
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to save changes to storage.';
+        setDrawerError(message);
+        return false;
+      }
+    },
+    [onUpdate, release.id],
+  );
+
+  const attemptClose = useCallback(async () => {
+    if (isDeleting || isSavingOnClose) return;
+
+    const trimmedTitle = titleDraft.trim();
+    if (!trimmedTitle) {
+      setDrawerError('Release title cannot be empty.');
+      titleInputRef.current?.focus();
+      return;
+    }
+
+    if (newDeliverable.trim().length > 0 && !pendingDeliverableWarn) {
+      setPendingDeliverableWarn(true);
+      setDrawerError(
+        'You have an unadded deliverable typed below. Click Add to save it, or press Escape / Close again to discard it.',
+      );
+      return;
+    }
+
+    const patch: UpdateReleaseInput = {};
+    if (trimmedTitle !== release.title) {
+      patch.title = trimmedTitle;
+    }
+    const trimmedLead = leadDraft.trim();
+    if (trimmedLead !== release.lead) {
+      patch.lead = trimmedLead;
+    }
+    const parsedTools = parseTools(toolsDraft);
+    if (parsedTools.join(', ') !== release.aiTools.join(', ')) {
+      patch.aiTools = parsedTools;
+    }
+    if (notesDraft !== release.notes) {
+      patch.notes = notesDraft;
+    }
+    if (isValidCalendarDate(dateDraft) && dateDraft !== release.targetDate) {
+      patch.targetDate = dateDraft;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      setIsSavingOnClose(true);
+      const saved = await applyUpdate(patch);
+      setIsSavingOnClose(false);
+      if (!saved) {
+        return;
+      }
+    }
+
+    onClose();
+  }, [
+    applyUpdate,
+    dateDraft,
+    isDeleting,
+    isSavingOnClose,
+    leadDraft,
+    newDeliverable,
+    notesDraft,
+    onClose,
+    pendingDeliverableWarn,
+    release.aiTools,
+    release.lead,
+    release.notes,
+    release.targetDate,
+    release.title,
+    titleDraft,
+    toolsDraft,
+  ]);
+
+  useDialogA11y({
+    isOpen: true,
+    containerRef: drawerRef,
+    initialFocusRef: closeBtnRef,
+    onEscape: () => {
+      void attemptClose();
+    },
+  });
+
+  const { completed, total, percent, hasDeliverables } = getDeliverableStats(
+    release.deliverables,
+    release.status,
+  );
 
   const handleToggleChannel = (channel: DistributionChannel) => {
     const exists = release.channels.includes(channel);
     const nextChannels = exists
       ? release.channels.filter((c) => c !== channel)
       : [...release.channels, channel];
-    void onUpdate(release.id, { channels: nextChannels });
+    void applyUpdate({ channels: nextChannels });
   };
 
   const handleToggleDeliverable = (deliverableId: string) => {
     const next = release.deliverables.map((d) =>
       d.id === deliverableId ? { ...d, completed: !d.completed } : d,
     );
-    void onUpdate(release.id, { deliverables: next });
+    void applyUpdate({ deliverables: next });
   };
 
-  const handleAddDeliverable = (e: React.FormEvent) => {
+  const handleAddDeliverable = async (e: React.FormEvent) => {
     e.preventDefault();
     const label = newDeliverable.trim();
     if (!label) return;
     const next = [
       ...release.deliverables,
-      { id: `del-${Date.now().toString(36)}`, label, completed: false },
+      { id: createUniqueId('del'), label, completed: false },
     ];
-    setNewDeliverable('');
-    void onUpdate(release.id, { deliverables: next });
+    const ok = await applyUpdate({ deliverables: next });
+    if (ok) {
+      setNewDeliverable('');
+      setPendingDeliverableWarn(false);
+    }
   };
 
   const handleRemoveDeliverable = (deliverableId: string) => {
     const next = release.deliverables.filter((d) => d.id !== deliverableId);
-    void onUpdate(release.id, { deliverables: next });
+    void applyUpdate({ deliverables: next });
   };
 
   const commitTitle = () => {
+    if (isDeleting) return;
     const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== release.title) {
-      void onUpdate(release.id, { title: trimmed });
-    } else {
+    if (!trimmed) {
+      setDrawerError('Release title cannot be empty.');
       setTitleDraft(release.title);
+      return;
+    }
+    if (trimmed !== release.title) {
+      void applyUpdate({ title: trimmed });
     }
   };
 
   const commitLead = () => {
+    if (isDeleting) return;
     const trimmed = leadDraft.trim();
-    if (trimmed && trimmed !== release.lead) {
-      void onUpdate(release.id, { lead: trimmed });
-    } else {
-      setLeadDraft(release.lead);
+    if (trimmed !== release.lead) {
+      void applyUpdate({ lead: trimmed });
     }
   };
 
   const commitTools = () => {
-    const parsed = toolsDraft
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    if (isDeleting) return;
+    const parsed = parseTools(toolsDraft);
     if (parsed.join(', ') !== release.aiTools.join(', ')) {
-      void onUpdate(release.id, { aiTools: parsed });
+      void applyUpdate({ aiTools: parsed });
     }
   };
 
   const commitNotes = () => {
+    if (isDeleting) return;
     if (notesDraft !== release.notes) {
-      void onUpdate(release.id, { notes: notesDraft });
+      void applyUpdate({ notes: notesDraft });
+    }
+  };
+
+  const handleDateChange = (value: string) => {
+    setDateDraft(value);
+    if (!value) {
+      setDateHint('Select a target date (cleared value is not saved).');
+      return;
+    }
+    if (!isValidCalendarDate(value)) {
+      setDateHint('Enter a valid calendar date.');
+      return;
+    }
+    setDateHint(null);
+    if (value !== release.targetDate) {
+      void applyUpdate({ targetDate: value });
+    }
+  };
+
+  const handleDateBlur = () => {
+    if (!isValidCalendarDate(dateDraft)) {
+      setDateDraft(release.targetDate);
+      setDateHint(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    setDrawerError(null);
+    try {
+      await onDelete(release.id);
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to delete release.';
+      setDrawerError(message);
+      setIsDeleting(false);
     }
   };
 
@@ -114,17 +277,19 @@ export function ReleaseDrawer({
     <div className="fixed inset-0 z-40 flex justify-end">
       {/* Backdrop */}
       <div
-        onClick={onClose}
+        onClick={() => void attemptClose()}
         className="fixed inset-0 bg-black/35 backdrop-blur-[1px] transition-opacity"
         aria-hidden="true"
       />
 
       {/* Drawer Panel */}
       <aside
+        ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Release details for ${release.title}`}
-        className="relative z-10 flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl sm:max-w-lg"
+        tabIndex={-1}
+        className="relative z-10 flex h-full w-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl focus:outline-none sm:max-w-lg"
       >
         {/* Sticky Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
@@ -136,8 +301,14 @@ export function ReleaseDrawer({
                   {release.catalogCode}
                 </span>
                 <StatusBadge status={release.status} compact />
+                {hasUnsavedDrafts && (
+                  <span className="font-mono text-[10px] text-[var(--accent-text)]">
+                    · Unsaved
+                  </span>
+                )}
               </div>
               <input
+                ref={titleInputRef}
                 type="text"
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
@@ -148,36 +319,63 @@ export function ReleaseDrawer({
                   }
                 }}
                 aria-label="Release title"
-                className="mt-1 w-full rounded bg-transparent text-base font-semibold tracking-tight text-[var(--text-primary)] focus:bg-[var(--bg-canvas)] focus:px-1.5 focus:outline-none"
+                className="mt-1 w-full rounded bg-transparent text-base font-semibold tracking-tight text-[var(--text-primary)] focus:bg-[var(--bg-canvas)] focus:px-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
               />
             </div>
           </div>
 
           <button
+            ref={closeBtnRef}
             type="button"
-            onClick={onClose}
+            onClick={() => void attemptClose()}
+            disabled={isDeleting || isSavingOnClose}
             aria-label="Close details"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none disabled:opacity-50"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
+        {/* Inline Error / Unsaved Notice */}
+        {drawerError && (
+          <div
+            role="alert"
+            className="mx-5 mt-4 flex items-start justify-between gap-2 rounded-lg border border-[#E8C4B9] bg-[#F7E3DD] px-3 py-2 text-xs text-[#A33B20] dark:border-[#4D2D24] dark:bg-[#341E18] dark:text-[#F29C85]"
+          >
+            <span>{drawerError}</span>
+            <button
+              type="button"
+              onClick={() => setDrawerError(null)}
+              className="shrink-0 font-semibold underline hover:no-underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Scrollable Content */}
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
           {/* Production Stage Selector */}
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span
+              id="drawer-stage-label"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+            >
               Production Stage
-            </label>
-            <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            </span>
+            <div
+              role="group"
+              aria-labelledby="drawer-stage-label"
+              className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+            >
               {STATUS_ORDER.map((stage) => {
                 const active = release.status === stage;
                 return (
                   <button
                     key={stage}
                     type="button"
-                    onClick={() => void onUpdate(release.id, { status: stage as ReleaseStatus })}
+                    aria-pressed={active}
+                    onClick={() => void applyUpdate({ status: stage as ReleaseStatus })}
                     className={`rounded-lg border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                       active
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
@@ -204,7 +402,7 @@ export function ReleaseDrawer({
                 id="drawer-medium"
                 value={release.medium}
                 onChange={(e) =>
-                  void onUpdate(release.id, { medium: e.target.value as ReleaseMedium })
+                  void applyUpdate({ medium: e.target.value as ReleaseMedium })
                 }
                 className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               >
@@ -229,12 +427,14 @@ export function ReleaseDrawer({
               <input
                 id="drawer-date"
                 type="date"
-                value={release.targetDate}
-                onChange={(e) =>
-                  void onUpdate(release.id, { targetDate: e.target.value })
-                }
+                value={dateDraft}
+                onChange={(e) => handleDateChange(e.target.value)}
+                onBlur={handleDateBlur}
                 className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
+              {dateHint && (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">{dateHint}</p>
+              )}
             </div>
 
             <div>
@@ -275,16 +475,24 @@ export function ReleaseDrawer({
 
           {/* Distribution Channels */}
           <div>
-            <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <span
+              id="drawer-channels-label"
+              className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+            >
               Distribution Channels
             </span>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div
+              role="group"
+              aria-labelledby="drawer-channels-label"
+              className="mt-2 flex flex-wrap gap-1.5"
+            >
               {ALL_CHANNELS.map((channel) => {
                 const selected = release.channels.includes(channel);
                 return (
                   <button
                     key={channel}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => handleToggleChannel(channel)}
                     className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                       selected
@@ -306,14 +514,14 @@ export function ReleaseDrawer({
                 Pre-Release Deliverables
               </span>
               <span className="font-mono text-xs tabular-nums text-[var(--text-secondary)]">
-                {completed}/{total} ({percent}%)
+                {hasDeliverables ? `${completed}/${total} (${percent}%)` : 'No checklist'}
               </span>
             </div>
 
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
               <div
                 className={`h-full rounded-full transition-all duration-200 ${
-                  percent === 100 || release.status === 'released'
+                  (hasDeliverables && percent === 100) || release.status === 'released'
                     ? 'bg-[#467A51] dark:bg-[#8CC096]'
                     : 'bg-[var(--accent-primary)]'
                 }`}
@@ -355,7 +563,7 @@ export function ReleaseDrawer({
                     type="button"
                     onClick={() => handleRemoveDeliverable(item.id)}
                     aria-label={`Remove ${item.label}`}
-                    className="text-[var(--text-muted)] opacity-60 hover:text-[var(--text-primary)] hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                    className="text-[var(--text-muted)] opacity-60 hover:text-[var(--text-primary)] hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -363,11 +571,14 @@ export function ReleaseDrawer({
               ))}
             </ul>
 
-            <form onSubmit={handleAddDeliverable} className="mt-2 flex gap-2">
+            <form onSubmit={(e) => void handleAddDeliverable(e)} className="mt-2 flex gap-2">
               <input
                 type="text"
                 value={newDeliverable}
-                onChange={(e) => setNewDeliverable(e.target.value)}
+                onChange={(e) => {
+                  setNewDeliverable(e.target.value);
+                  if (pendingDeliverableWarn) setPendingDeliverableWarn(false);
+                }}
                 placeholder="Add deliverable milestone..."
                 className="h-8 flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
@@ -421,16 +632,18 @@ export function ReleaseDrawer({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                disabled={isDeleting}
+                className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={() => void onDelete(release.id)}
-                className="rounded-lg bg-[#B03E26] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#96321D]"
+                onClick={() => void handleConfirmDelete()}
+                disabled={isDeleting}
+                className="rounded-lg bg-[#B03E26] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#96321D] disabled:opacity-60"
               >
-                Confirm Delete
+                {isDeleting ? 'Deleting...' : 'Confirm Delete'}
               </button>
             </div>
           )}
