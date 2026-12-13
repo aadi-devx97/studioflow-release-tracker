@@ -92,6 +92,7 @@ export function AppShell({
             <button
               type="button"
               onClick={onResetDemo}
+              aria-label="Reset demo data"
               title="Restore default studio demo releases"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
             >
@@ -126,6 +127,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => onChangeView('dashboard')}
+              aria-current={activeView === 'dashboard' ? 'page' : undefined}
               className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
                 activeView === 'dashboard'
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -137,6 +139,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => onChangeView('library')}
+              aria-current={activeView === 'library' ? 'page' : undefined}
               className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
                 activeView === 'library'
                   ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
@@ -154,20 +157,26 @@ export function AppShell({
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
 
-      {/* Subtle Bottom Feedback Pill */}
-      {feedbackMessage && (
-        <div
-          role={feedbackTone === 'error' ? 'alert' : 'status'}
-          aria-live={feedbackTone === 'error' ? 'assertive' : 'polite'}
-          className={`fixed bottom-4 right-4 z-50 max-w-sm rounded-lg border px-3.5 py-2 text-xs font-medium shadow-md ${
-            feedbackTone === 'error'
-              ? 'border-[#C86A54] bg-[#A33B20] text-white dark:border-[#6A392C] dark:bg-[#3A1E17] dark:text-[#F7B7A6]'
-              : 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-surface)]'
-          }`}
-        >
-          {feedbackMessage}
-        </div>
-      )}
+      {/* Subtle Bottom Feedback Pill. The live region stays mounted so screen
+          readers announce each new message, and it fits a 375px viewport. */}
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex justify-end sm:inset-x-auto sm:right-4"
+      >
+        {feedbackMessage && (
+          <div
+            role={feedbackTone === 'error' ? 'alert' : 'status'}
+            className={`max-w-full rounded-lg border px-3.5 py-2 text-xs font-medium shadow-md sm:max-w-sm ${
+              feedbackTone === 'error'
+                ? 'border-[#C86A54] bg-[#A33B20] text-white dark:border-[#6A392C] dark:bg-[#3A1E17] dark:text-[#F7B7A6]'
+                : 'border-[var(--border-strong)] bg-[var(--text-primary)] text-[var(--bg-surface)]'
+            }`}
+          >
+            {feedbackMessage}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -35,9 +35,10 @@ export function ReleaseCard({ release, onSelect }: ReleaseCardProps) {
                 <span className="text-[var(--border-strong)]">·</span>
                 <MediumTag medium={release.medium} />
               </div>
-              <h3 className="mt-0.5 truncate text-[15px] font-semibold tracking-tight text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
+              {/* A span, not a heading: headings are not valid inside a button. */}
+              <span className="mt-0.5 block truncate text-[15px] font-semibold tracking-tight text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
                 {release.title}
-              </h3>
+              </span>
             </div>
           </div>
 

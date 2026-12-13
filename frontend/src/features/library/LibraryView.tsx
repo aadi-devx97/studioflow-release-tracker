@@ -101,6 +101,13 @@ export function LibraryView({
     );
   };
 
+  const ariaSortFor = (field: SortField): 'ascending' | 'descending' | 'none' =>
+    filters.sortBy !== field
+      ? 'none'
+      : filters.sortDir === 'asc'
+        ? 'ascending'
+        : 'descending';
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -298,7 +305,7 @@ export function LibraryView({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    <th className="px-4 py-3">
+                    <th aria-sort={ariaSortFor('title')} className="px-4 py-3">
                       <button
                         type="button"
                         onClick={() => toggleSort('title')}
@@ -308,7 +315,7 @@ export function LibraryView({
                       </button>
                     </th>
                     <th className="px-3 py-3">Format</th>
-                    <th className="px-3 py-3">
+                    <th aria-sort={ariaSortFor('status')} className="px-3 py-3">
                       <button
                         type="button"
                         onClick={() => toggleSort('status')}
@@ -317,7 +324,7 @@ export function LibraryView({
                         Stage {renderSortIcon('status')}
                       </button>
                     </th>
-                    <th className="px-3 py-3">
+                    <th aria-sort={ariaSortFor('targetDate')} className="px-3 py-3">
                       <button
                         type="button"
                         onClick={() => toggleSort('targetDate')}
@@ -326,7 +333,7 @@ export function LibraryView({
                         Target Date {renderSortIcon('targetDate')}
                       </button>
                     </th>
-                    <th className="px-3 py-3">
+                    <th aria-sort={ariaSortFor('readiness')} className="px-3 py-3">
                       <button
                         type="button"
                         onClick={() => toggleSort('readiness')}

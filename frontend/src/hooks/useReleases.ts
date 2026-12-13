@@ -29,31 +29,38 @@ export function useReleases() {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<ReleaseStorageErrorCode | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+
+  // Retry is an explicit user action: show the loading state and re-run the read.
+  const reload = useCallback(() => {
+    setIsLoading(true);
+    setError(null);
+    setErrorCode(null);
+    setLoadAttempt((attempt) => attempt + 1);
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
+    let active = true;
     releaseService
       .getAll()
       .then((data) => {
-        if (mounted) {
-          setReleases(data);
-          setError(null);
-          setErrorCode(null);
-          setIsLoading(false);
-        }
+        if (!active) return;
+        setReleases(data);
+        setError(null);
+        setErrorCode(null);
+        setIsLoading(false);
       })
       .catch((err: unknown) => {
-        if (mounted) {
-          const info = extractErrorInfo(err, 'Unable to load studio releases.');
-          setError(info.message);
-          setErrorCode(info.code);
-          setIsLoading(false);
-        }
+        if (!active) return;
+        const info = extractErrorInfo(err, 'Unable to load studio releases.');
+        setError(info.message);
+        setErrorCode(info.code);
+        setIsLoading(false);
       });
     return () => {
-      mounted = false;
+      active = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
   const clearActionError = useCallback(() => {
     setActionError(null);
@@ -119,6 +126,7 @@ export function useReleases() {
     errorCode,
     actionError,
     clearActionError,
+    reload,
     createRelease,
     updateRelease,
     deleteRelease,

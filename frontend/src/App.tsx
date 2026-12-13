@@ -37,6 +37,7 @@ export function App() {
     errorCode,
     actionError,
     clearActionError,
+    reload,
     createRelease,
     updateRelease,
     deleteRelease,
@@ -194,7 +195,7 @@ export function App() {
           className="space-y-3 rounded-xl border border-[#E8C4B9] bg-[#F7E3DD] p-4 text-sm text-[#A33B20] dark:border-[#4D2D24] dark:bg-[#341E18] dark:text-[#F29C85]"
         >
           <p className="font-medium">{error}</p>
-          {errorCode === 'CORRUPTED_DATA' && (
+          {errorCode === 'CORRUPTED_DATA' ? (
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span>
                 You can inspect or back up the raw entry in browser storage, or explicitly reset to the default studio demo catalog.
@@ -206,6 +207,20 @@ export function App() {
                 className="rounded-lg bg-[#A33B20] px-3 py-1.5 font-semibold text-white hover:opacity-90 disabled:opacity-60 dark:bg-[#F29C85] dark:text-[#1A1917]"
               >
                 Reset Demo Data
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span>
+                Your saved releases were not changed. Retry loading the catalog, or
+                check that this browser allows site storage.
+              </span>
+              <button
+                type="button"
+                onClick={() => void reload()}
+                className="rounded-lg border border-[#A33B20] px-3 py-1.5 font-semibold text-[#A33B20] hover:bg-[#F7E3DD] dark:border-[#F29C85] dark:text-[#F29C85] dark:hover:bg-[#4D2D24]"
+              >
+                Try Again
               </button>
             </div>
           )}

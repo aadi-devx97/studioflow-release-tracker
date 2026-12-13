@@ -12,10 +12,13 @@
     />
     <script>
       (function () {
+        // Apply the theme before first paint to prevent a light/dark flash.
+        // The stored value is validated so it always agrees with useTheme().
         try {
           var stored = localStorage.getItem('studioflow_theme_v1');
           var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-          if (stored === 'dark' || (!stored && prefersDark)) {
+          var isDark = stored === 'dark' || (stored !== 'light' && prefersDark);
+          if (isDark) {
             document.documentElement.classList.add('dark');
           }
         } catch (e) {}

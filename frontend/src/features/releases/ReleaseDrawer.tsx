@@ -1,5 +1,5 @@
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CoverMark, DueBadge, StatusBadge } from '../../components/ui';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import {
@@ -57,6 +57,14 @@ export function ReleaseDrawer({
   const drawerRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const confirmDeleteBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Move focus to the destructive action so keyboard users can confirm or cancel.
+  useEffect(() => {
+    if (confirmDelete) {
+      confirmDeleteBtnRef.current?.focus();
+    }
+  }, [confirmDelete]);
 
   const hasUnsavedDrafts =
     titleDraft.trim() !== release.title ||
@@ -154,6 +162,10 @@ export function ReleaseDrawer({
     containerRef: drawerRef,
     initialFocusRef: closeBtnRef,
     onEscape: () => {
+      if (confirmDelete) {
+        setConfirmDelete(false);
+        return;
+      }
       void attemptClose();
     },
   });
@@ -430,10 +442,14 @@ export function ReleaseDrawer({
                 value={dateDraft}
                 onChange={(e) => handleDateChange(e.target.value)}
                 onBlur={handleDateBlur}
+                aria-invalid={dateHint !== null}
+                aria-describedby={dateHint ? 'drawer-date-hint' : undefined}
                 className="mt-1.5 h-9 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
               {dateHint && (
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]">{dateHint}</p>
+                <p id="drawer-date-hint" className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {dateHint}
+                </p>
               )}
             </div>
 
@@ -638,6 +654,7 @@ export function ReleaseDrawer({
                 Cancel
               </button>
               <button
+                ref={confirmDeleteBtnRef}
                 type="button"
                 onClick={() => void handleConfirmDelete()}
                 disabled={isDeleting}

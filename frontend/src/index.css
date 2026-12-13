@@ -63,3 +63,13 @@ body {
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* Consistent keyboard focus indicator for every control that does not
+   already provide its own focus-visible ring. Unlayered so it also covers
+   inputs that set focus:outline-none. */
+:where(button, a[href], input, select, textarea, summary):focus-visible:not(
+    [class*='focus-visible:ring']
+  ) {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
