@@ -7,16 +7,28 @@
 ```text
 release-tracker/
 ├── frontend/     # React + TypeScript + Vite + Tailwind CSS application
-├── backend/      # Reserved for future Node.js / Express / MongoDB API
+├── backend/      # Node.js + Express + MongoDB Atlas REST API
 ├── README.md
 └── .gitignore
 ```
 
-## Getting Started (Frontend)
+## Getting Started
+
+Start the backend first. See `backend/README.md` for the full setup.
+
+```bash
+cd backend
+npm install
+cp .env.example .env   # add your MongoDB Atlas connection string
+npm run dev
+```
+
+Then start the frontend in a second terminal:
 
 ```bash
 cd frontend
 npm install
+cp .env.example .env   # VITE_API_BASE_URL, defaults to http://localhost:5000/api
 npm run dev
 ```
 
@@ -29,5 +41,7 @@ npm run build
 
 ## Architecture Notes
 
-- **Persistence:** Currently backed by `localStorage` via `frontend/src/services/releaseService.ts` with curated demo seed data.
-- **Future Backend Integration:** The `ReleaseService` async boundary is designed so `localStorage` can be swapped for Express/MongoDB API calls without rewriting UI components.
+- **Frontend:** React + TypeScript + Vite + Tailwind CSS. `frontend/src/services/releaseService.ts` calls the REST API through `frontend/src/config/api.ts` (`VITE_API_BASE_URL`). Loading, retry and action errors are surfaced in the existing UI.
+- **Backend:** Express + Mongoose in `backend/`. The `Release` model validates every field and nested deliverable. The API uses one response envelope: `{ data }` on success and `{ error: { code, message, details } }` on failure.
+- **Demo data:** The backend seeds the seven StudioFlow demo releases only when the database is empty. `POST /api/releases/reset-demo` restores them.
+- **Local UI state:** The theme preference stays in browser LocalStorage; release data lives in MongoDB.

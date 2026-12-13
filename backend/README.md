@@ -1,10 +1,83 @@
-# StudioFlow Backend (Reserved)
+# StudioFlow Backend
 
-This directory is reserved for a future **Node.js + Express + MongoDB** backend API.
+Express + MongoDB API for StudioFlow. It stores releases, deliverables and
+distribution metadata, and replaces the browser LocalStorage persistence used by
+the frontend.
 
-## Planned Purpose
-- Replace the browser `localStorage` persistence in `frontend/src/services/releaseService.ts` with REST endpoints (`/api/releases`).
-- Store studio releases, deliverables, and distribution metadata in MongoDB.
-- Provide server-side validation, catalog code sequencing, and optional multi-user persistence.
+## Setup
 
-No backend code or dependencies are installed in this version.
+1. Install dependencies:
+
+   ```bash
+   cd backend
+   npm install
+   ```
+
+2. Create `backend/.env` from the example and fill in your MongoDB Atlas
+   connection string:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Required variables:
+
+   | Variable       | Purpose                                                    |
+   | -------------- | ---------------------------------------------------------- |
+   | `MONGODB_URI`  | MongoDB Atlas connection string (include a database name). |
+   | `PORT`         | API port. Default `5000`.                                  |
+   | `FRONTEND_URL` | Origin allowed by CORS. Default `http://localhost:5173`.   |
+   | `NODE_ENV`     | `development`, `production` or `test`.                     |
+
+   In Atlas, add your current IP address to the project's IP access list and
+   create a database user. Never commit `backend/.env`.
+
+3. Start the API:
+
+   ```bash
+   npm run dev     # node --watch
+   # or
+   npm start
+   ```
+
+The demo catalog is inserted only when the `releases` collection is empty, so a
+server restart does not duplicate records. Use
+`POST /api/releases/reset-demo` to restore the seven sample releases.
+
+## API
+
+Base path: `/api`
+
+| Method | Path                  | Description                              |
+| ------ | --------------------- | ---------------------------------------- |
+| GET    | `/health`             | Service and database status.             |
+| GET    | `/releases`           | List all releases.                       |
+| GET    | `/releases/:id`       | Get one release.                         |
+| POST   | `/releases`           | Create a release.                         |
+| PATCH  | `/releases/:id`       | Partially update a release.              |
+| DELETE | `/releases/:id`       | Delete a release.                        |
+| POST   | `/releases/reset-demo`| Replace all data with the demo catalog.  |
+
+Success responses use `{ "data": ... }`. Errors use
+`{ "error": { "code": "...", "message": "...", "details": [...] } }`.
+
+Status codes: `200` read/update, `201` create, `204` delete, `400` invalid id or
+body, `404` missing release or route, `409` duplicate catalog code, `503` database
+unavailable, `500` unexpected error.
+
+## Structure
+
+```text
+backend/
+  src/
+    config/db.js                 MongoDB connection helpers
+    models/Release.js            Mongoose schema and validation
+    controllers/releaseController.js
+    routes/releaseRoutes.js
+    middleware/errorMiddleware.js
+    utils/seedReleases.js        Demo catalog
+    utils/validateRelease.js     Request validation
+    server.js                    Express app and startup
+  .env.example
+  package.json
+```

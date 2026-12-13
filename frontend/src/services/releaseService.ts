@@ -1,4 +1,4 @@
-import { createSeedReleases } from '../data/seedReleases';
+import { API_BASE_URL } from '../config/api';
 import {
   ALL_CHANNELS,
   type CreateReleaseInput,
@@ -8,32 +8,29 @@ import {
   STATUS_ORDER,
   type UpdateReleaseInput,
 } from '../types/release';
-import {
-  createUniqueId,
-  generateNextCatalogCode,
-  isValidCalendarDate,
-} from '../utils/releaseUtils';
-
-const STORAGE_KEY = 'studioflow_releases_v1';
+import { isValidCalendarDate } from '../utils/releaseUtils';
 
 const VALID_MEDIUMS = new Set<string>(Object.keys(MEDIUM_LABELS));
 const VALID_STATUSES = new Set<string>(STATUS_ORDER);
 const VALID_CHANNELS = new Set<string>(ALL_CHANNELS);
 
 export type ReleaseStorageErrorCode =
-  | 'STORAGE_UNAVAILABLE'
-  | 'CORRUPTED_DATA'
-  | 'QUOTA_EXCEEDED'
-  | 'WRITE_FAILED'
-  | 'NOT_FOUND';
+  | 'NETWORK_ERROR'
+  | 'INVALID_RESPONSE'
+  | 'NOT_FOUND'
+  | 'VALIDATION_ERROR'
+  | 'CONFLICT'
+  | 'SERVER_ERROR';
 
 export class ReleaseStorageError extends Error {
   readonly code: ReleaseStorageErrorCode;
+  readonly details: string[];
 
-  constructor(code: ReleaseStorageErrorCode, message: string) {
+  constructor(code: ReleaseStorageErrorCode, message: string, details: string[] = []) {
     super(message);
     this.name = 'ReleaseStorageError';
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -90,202 +87,124 @@ export function isValidRelease(value: unknown): value is Release {
   );
 }
 
-function getStorage(): Storage {
-  if (typeof window === 'undefined') {
+function mapHttpError(status: number, body: unknown): ReleaseStorageError {
+  const envelope = isRecord(body) && isRecord(body.error) ? body.error : null;
+  const message =
+    envelope && typeof envelope.message === 'string'
+      ? envelope.message
+      : `The StudioFlow API returned status ${status}.`;
+  const details =
+    envelope && Array.isArray(envelope.details)
+      ? envelope.details.filter((item): item is string => typeof item === 'string')
+      : [];
+
+  if (status === 404) return new ReleaseStorageError('NOT_FOUND', message, details);
+  if (status === 409) return new ReleaseStorageError('CONFLICT', message, details);
+  if (status === 400) return new ReleaseStorageError('VALIDATION_ERROR', message, details);
+  return new ReleaseStorageError('SERVER_ERROR', message, details);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...init?.headers,
+      },
+      ...init,
+    });
+  } catch {
     throw new ReleaseStorageError(
-      'STORAGE_UNAVAILABLE',
-      'LocalStorage is unavailable outside a browser environment.',
+      'NETWORK_ERROR',
+      'Cannot reach the StudioFlow API. Check that the backend is running and reachable.',
     );
   }
-  try {
-    const storage = window.localStorage;
-    if (
-      !storage ||
-      typeof storage.getItem !== 'function' ||
-      typeof storage.setItem !== 'function'
-    ) {
-      throw new Error('Missing Storage API');
+
+  if (!response.ok) {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
     }
-    return storage;
+    throw mapHttpError(response.status, body);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
   } catch {
     throw new ReleaseStorageError(
-      'STORAGE_UNAVAILABLE',
-      'Browser LocalStorage is unavailable or blocked by privacy settings.',
+      'INVALID_RESPONSE',
+      'The StudioFlow API returned a response that is not valid JSON.',
     );
   }
+
+  if (!isRecord(body) || !('data' in body)) {
+    throw new ReleaseStorageError(
+      'INVALID_RESPONSE',
+      'The StudioFlow API returned an unexpected response shape.',
+    );
+  }
+
+  return body.data as T;
 }
 
-function isQuotaExceededError(err: unknown): boolean {
-  if (typeof DOMException !== 'undefined' && err instanceof DOMException) {
-    return (
-      err.name === 'QuotaExceededError' ||
-      err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
-      err.code === 22 ||
-      err.code === 1014
+function assertRelease(value: unknown): Release {
+  if (!isValidRelease(value)) {
+    throw new ReleaseStorageError(
+      'INVALID_RESPONSE',
+      'The StudioFlow API returned release data that failed validation.',
     );
   }
-  if (err && typeof err === 'object' && 'name' in err) {
-    const name = (err as { name?: unknown }).name;
-    return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED';
-  }
-  return false;
+  return value;
 }
 
-function writeReleasesToStorage(releases: Release[]): void {
-  const storage = getStorage();
-  let serialized: string;
-  try {
-    serialized = JSON.stringify(releases);
-  } catch {
+function assertReleaseList(value: unknown): Release[] {
+  if (!Array.isArray(value) || !value.every(isValidRelease)) {
     throw new ReleaseStorageError(
-      'WRITE_FAILED',
-      'Unable to serialize release data for storage.',
+      'INVALID_RESPONSE',
+      'The StudioFlow API returned a release list that failed validation.',
     );
   }
-
-  try {
-    storage.setItem(STORAGE_KEY, serialized);
-  } catch (err) {
-    if (isQuotaExceededError(err)) {
-      throw new ReleaseStorageError(
-        'QUOTA_EXCEEDED',
-        'LocalStorage quota exceeded. Delete unused releases or clear site storage.',
-      );
-    }
-    throw new ReleaseStorageError(
-      'WRITE_FAILED',
-      'Unable to save changes to LocalStorage. Check browser storage permissions.',
-    );
-  }
+  return value;
 }
 
-function readReleasesFromStorage(): Release[] {
-  const storage = getStorage();
-  let raw: string | null;
-
-  try {
-    raw = storage.getItem(STORAGE_KEY);
-  } catch {
-    throw new ReleaseStorageError(
-      'STORAGE_UNAVAILABLE',
-      'Unable to read from browser LocalStorage.',
-    );
-  }
-
-  // Genuine first launch (key absent): initialize with demo data.
-  if (raw === null) {
-    const seeded = createSeedReleases();
-    writeReleasesToStorage(seeded);
-    return seeded;
-  }
-
-  // Existing key present: never overwrite on parse or validation failure.
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new ReleaseStorageError(
-      'CORRUPTED_DATA',
-      'Stored release data is corrupted and could not be parsed. Your existing LocalStorage entry was preserved.',
-    );
-  }
-
-  if (!Array.isArray(parsed) || !parsed.every(isValidRelease)) {
-    throw new ReleaseStorageError(
-      'CORRUPTED_DATA',
-      'Stored release data failed validation. Your existing LocalStorage entry was preserved.',
-    );
-  }
-
-  return parsed;
-}
-
-// Serialize write operations so concurrent async mutations cannot interleave stale reads.
-let writeQueue: Promise<void> = Promise.resolve();
-
-function enqueueMutation<T>(task: () => T | Promise<T>): Promise<T> {
-  const result = writeQueue.then(() => task());
-  writeQueue = result.then(
-    () => undefined,
-    () => undefined,
-  );
-  return result;
-}
-
-/**
- * LocalStorage implementation of ReleaseService.
- * Swap this object for an HTTP/fetch implementation when connecting an Express/MongoDB backend.
- */
+/** HTTP implementation of ReleaseService backed by the Express/MongoDB API. */
 export const releaseService: ReleaseService = {
   async getAll(): Promise<Release[]> {
-    return readReleasesFromStorage();
+    return assertReleaseList(await request<unknown>('/releases'));
   },
 
-  create(input: CreateReleaseInput): Promise<Release> {
-    return enqueueMutation(() => {
-      const existing = readReleasesFromStorage();
-      const now = new Date().toISOString();
-      const newRelease: Release = {
-        ...input,
-        id: createUniqueId('rel'),
-        catalogCode: input.catalogCode?.trim() || generateNextCatalogCode(existing),
-        createdAt: now,
-        updatedAt: now,
-      };
-      if (!isValidRelease(newRelease)) {
-        throw new ReleaseStorageError(
-          'WRITE_FAILED',
-          'Cannot save release because required release fields are invalid.',
-        );
-      }
-      const updated = [newRelease, ...existing];
-      writeReleasesToStorage(updated);
-      return newRelease;
+  async create(input: CreateReleaseInput): Promise<Release> {
+    const created = await request<unknown>('/releases', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
+    return assertRelease(created);
   },
 
-  update(id: string, patch: UpdateReleaseInput): Promise<Release> {
-    return enqueueMutation(() => {
-      const existing = readReleasesFromStorage();
-      const index = existing.findIndex((r) => r.id === id);
-      if (index === -1) {
-        throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
-      }
-      const updatedRelease: Release = {
-        ...existing[index],
-        ...patch,
-        updatedAt: new Date().toISOString(),
-      };
-      if (!isValidRelease(updatedRelease)) {
-        throw new ReleaseStorageError(
-          'WRITE_FAILED',
-          'Cannot update release because resulting release fields are invalid.',
-        );
-      }
-      const next = [...existing];
-      next[index] = updatedRelease;
-      writeReleasesToStorage(next);
-      return updatedRelease;
+  async update(id: string, patch: UpdateReleaseInput): Promise<Release> {
+    const updated = await request<unknown>(`/releases/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     });
+    return assertRelease(updated);
   },
 
-  remove(id: string): Promise<void> {
-    return enqueueMutation(() => {
-      const existing = readReleasesFromStorage();
-      const exists = existing.some((r) => r.id === id);
-      if (!exists) {
-        throw new ReleaseStorageError('NOT_FOUND', `Release not found: ${id}`);
-      }
-      const next = existing.filter((r) => r.id !== id);
-      writeReleasesToStorage(next);
-    });
+  async remove(id: string): Promise<void> {
+    await request<void>(`/releases/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
-  resetDemo(): Promise<Release[]> {
-    return enqueueMutation(() => {
-      const seeded = createSeedReleases();
-      writeReleasesToStorage(seeded);
-      return seeded;
-    });
+  async resetDemo(): Promise<Release[]> {
+    return assertReleaseList(
+      await request<unknown>('/releases/reset-demo', { method: 'POST' }),
+    );
   },
 };

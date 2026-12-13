@@ -2,215 +2,162 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { closeViteTestServer, loadTsModule } from './loadModule.mjs';
 
-const STORAGE_KEY = 'studioflow_releases_v1';
-
 let releaseService;
 let ReleaseStorageError;
-let createSeedReleases;
 
-function installMockWindow(storageImpl) {
-  globalThis.window = { localStorage: storageImpl };
-}
+const RELEASE = {
+  id: '665f1c2ab1e4f3a4b5c6d7e8',
+  catalogCode: 'SF-007',
+  title: 'Glass Harbor',
+  medium: 'film',
+  status: 'scheduled',
+  lead: 'Mira Solis',
+  targetDate: '2026-12-20',
+  channels: ['Vimeo', 'YouTube'],
+  aiTools: ['Runway Gen-4'],
+  deliverables: [{ id: 'd-1', label: 'Narrative Lock', completed: true }],
+  coverVariant: 0,
+  notes: 'Test release.',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:00.000Z',
+};
 
-function createMemoryStorage(initial = {}) {
-  const map = new Map(Object.entries(initial));
+let calls;
+let nextResponse;
+
+function jsonResponse(status, body) {
   return {
-    getItem(key) {
-      return map.has(key) ? map.get(key) : null;
-    },
-    setItem(key, value) {
-      map.set(key, String(value));
-    },
-    _dump() {
-      return map;
+    ok: status >= 200 && status < 300,
+    status,
+    async json() {
+      return body;
     },
   };
 }
 
-describe('releaseService', () => {
+function installFetch(handler) {
+  calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    return handler(String(url), init);
+  };
+}
+
+describe('releaseService (HTTP)', () => {
   before(async () => {
     const serviceMod = await loadTsModule('/src/services/releaseService.ts');
-    const seedMod = await loadTsModule('/src/data/seedReleases.ts');
     releaseService = serviceMod.releaseService;
     ReleaseStorageError = serviceMod.ReleaseStorageError;
-    createSeedReleases = seedMod.createSeedReleases;
   });
 
   after(async () => {
-    delete globalThis.window;
+    delete globalThis.fetch;
     await closeViteTestServer();
   });
 
   beforeEach(() => {
-    installMockWindow(createMemoryStorage());
+    nextResponse = undefined;
+    installFetch(() => nextResponse ?? jsonResponse(200, { data: [RELEASE] }));
   });
 
-  it('seeds demo data only on genuine first launch (key absent)', async () => {
-    const storage = createMemoryStorage();
-    installMockWindow(storage);
-
+  it('loads all releases from GET /releases', async () => {
     const items = await releaseService.getAll();
-    assert.equal(items.length, 7);
-    assert.ok(storage.getItem(STORAGE_KEY) !== null);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].catalogCode, 'SF-007');
+    assert.match(calls[0].url, /\/api\/releases$/);
+    assert.equal(calls[0].init.method, undefined);
   });
 
-  it('preserves an intentionally empty catalog array without re-seeding', async () => {
-    const storage = createMemoryStorage({ [STORAGE_KEY]: '[]' });
-    installMockWindow(storage);
-
-    const items = await releaseService.getAll();
-    assert.deepEqual(items, []);
-    assert.equal(storage.getItem(STORAGE_KEY), '[]');
-  });
-
-  it('does not overwrite corrupted JSON on read or write attempts', async () => {
-    const corrupted = '{not-valid-json';
-    const storage = createMemoryStorage({ [STORAGE_KEY]: corrupted });
-    installMockWindow(storage);
-
-    await assert.rejects(
-      () => releaseService.getAll(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'CORRUPTED_DATA',
-    );
-    assert.equal(storage.getItem(STORAGE_KEY), corrupted);
-
-    await assert.rejects(
-      () =>
-        releaseService.create({
-          title: 'Test',
-          medium: 'film',
-          status: 'concept',
-          lead: 'Mira',
-          targetDate: '2026-12-20',
-          channels: ['YouTube'],
-          aiTools: [],
-          deliverables: [],
-          coverVariant: 0,
-          notes: '',
-        }),
-      (err) => err instanceof ReleaseStorageError && err.code === 'CORRUPTED_DATA',
-    );
-    assert.equal(storage.getItem(STORAGE_KEY), corrupted);
-  });
-
-  it('rejects items with invalid status, channel, deliverable, or impossible calendar date without overwriting', async () => {
-    const valid = createSeedReleases()[0];
-    const invalidDatePayload = JSON.stringify([
-      { ...valid, targetDate: '2026-02-31' },
-    ]);
-    const storage = createMemoryStorage({ [STORAGE_KEY]: invalidDatePayload });
-    installMockWindow(storage);
-
-    await assert.rejects(
-      () => releaseService.getAll(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'CORRUPTED_DATA',
-    );
-    assert.equal(storage.getItem(STORAGE_KEY), invalidDatePayload);
-
-    const badStatusPayload = JSON.stringify([{ ...valid, status: 'bogus' }]);
-    const storage2 = createMemoryStorage({ [STORAGE_KEY]: badStatusPayload });
-    installMockWindow(storage2);
-
-    await assert.rejects(
-      () => releaseService.getAll(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'CORRUPTED_DATA',
-    );
-    assert.equal(storage2.getItem(STORAGE_KEY), badStatusPayload);
-  });
-
-  it('surfaces STORAGE_UNAVAILABLE when localStorage is blocked', async () => {
-    globalThis.window = {
-      get localStorage() {
-        throw new Error('SecurityError');
-      },
+  it('creates a release with POST and returns the created record', async () => {
+    nextResponse = jsonResponse(201, { data: RELEASE });
+    const input = {
+      title: 'Glass Harbor',
+      medium: 'film',
+      status: 'concept',
+      lead: 'Mira Solis',
+      targetDate: '2026-12-20',
+      channels: ['Vimeo'],
+      aiTools: [],
+      deliverables: [],
+      coverVariant: 0,
+      notes: '',
     };
 
+    const created = await releaseService.create(input);
+    assert.equal(created.id, RELEASE.id);
+    assert.equal(calls[0].init.method, 'POST');
+    assert.deepEqual(JSON.parse(calls[0].init.body), input);
+    assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
+  });
+
+  it('updates a release with PATCH on its id', async () => {
+    nextResponse = jsonResponse(200, { data: { ...RELEASE, status: 'released' } });
+    const updated = await releaseService.update(RELEASE.id, { status: 'released' });
+    assert.equal(updated.status, 'released');
+    assert.equal(calls[0].init.method, 'PATCH');
+    assert.ok(calls[0].url.endsWith(`/api/releases/${RELEASE.id}`));
+  });
+
+  it('deletes a release with DELETE and accepts 204', async () => {
+    nextResponse = jsonResponse(204, null);
+    await releaseService.remove(RELEASE.id);
+    assert.equal(calls[0].init.method, 'DELETE');
+  });
+
+  it('restores demo data with POST /releases/reset-demo', async () => {
+    nextResponse = jsonResponse(200, { data: [RELEASE] });
+    const restored = await releaseService.resetDemo();
+    assert.equal(restored.length, 1);
+    assert.ok(calls[0].url.endsWith('/api/releases/reset-demo'));
+    assert.equal(calls[0].init.method, 'POST');
+  });
+
+  it('maps an API error envelope to a typed error', async () => {
+    nextResponse = jsonResponse(404, {
+      error: { code: 'NOT_FOUND', message: 'Release not found.' },
+    });
+
+    await assert.rejects(
+      () => releaseService.update(RELEASE.id, { title: 'Changed' }),
+      (err) => err instanceof ReleaseStorageError && err.code === 'NOT_FOUND',
+    );
+  });
+
+  it('exposes validation details from a 400 response', async () => {
+    nextResponse = jsonResponse(400, {
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Release data is invalid.',
+        details: ['title must be a non-empty string.'],
+      },
+    });
+
+    await assert.rejects(
+      () => releaseService.create({}),
+      (err) =>
+        err instanceof ReleaseStorageError &&
+        err.code === 'VALIDATION_ERROR' &&
+        err.details[0].includes('title'),
+    );
+  });
+
+  it('surfaces NETWORK_ERROR when the API cannot be reached', async () => {
+    installFetch(() => {
+      throw new TypeError('Failed to fetch');
+    });
+
     await assert.rejects(
       () => releaseService.getAll(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'STORAGE_UNAVAILABLE',
-    );
-    await assert.rejects(
-      () => releaseService.resetDemo(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'STORAGE_UNAVAILABLE',
+      (err) => err instanceof ReleaseStorageError && err.code === 'NETWORK_ERROR',
     );
   });
 
-  it('surfaces QUOTA_EXCEEDED on create, update, remove, and resetDemo without losing stored data', async () => {
-    const seed = createSeedReleases();
-    const initialRaw = JSON.stringify(seed);
-    let allowWrite = false;
-    const storage = {
-      getItem(key) {
-        return key === STORAGE_KEY ? initialRaw : null;
-      },
-      setItem() {
-        if (!allowWrite) {
-          const err = new Error('Quota exceeded');
-          err.name = 'QuotaExceededError';
-          throw err;
-        }
-      },
-    };
-    installMockWindow(storage);
+  it('rejects a malformed API payload instead of returning bad data', async () => {
+    nextResponse = jsonResponse(200, { data: [{ ...RELEASE, status: 'bogus' }] });
 
     await assert.rejects(
-      () =>
-        releaseService.create({
-          title: 'Overflow',
-          medium: 'music',
-          status: 'concept',
-          lead: 'Kaelen',
-          targetDate: '2026-12-25',
-          channels: ['Spotify'],
-          aiTools: [],
-          deliverables: [],
-          coverVariant: 1,
-          notes: '',
-        }),
-      (err) => err instanceof ReleaseStorageError && err.code === 'QUOTA_EXCEEDED',
-    );
-
-    await assert.rejects(
-      () => releaseService.update(seed[0].id, { title: 'Changed' }),
-      (err) => err instanceof ReleaseStorageError && err.code === 'QUOTA_EXCEEDED',
-    );
-
-    await assert.rejects(
-      () => releaseService.remove(seed[0].id),
-      (err) => err instanceof ReleaseStorageError && err.code === 'QUOTA_EXCEEDED',
-    );
-
-    await assert.rejects(
-      () => releaseService.resetDemo(),
-      (err) => err instanceof ReleaseStorageError && err.code === 'QUOTA_EXCEEDED',
-    );
-  });
-
-  it('serializes concurrent updates and preserves both patches', async () => {
-    const storage = createMemoryStorage();
-    installMockWindow(storage);
-    const items = await releaseService.getAll();
-    const targetId = items[0].id;
-
-    await Promise.all([
-      releaseService.update(targetId, { title: 'Updated Title' }),
-      releaseService.update(targetId, { notes: 'Updated Notes' }),
-    ]);
-
-    const after = await releaseService.getAll();
-    const updated = after.find((r) => r.id === targetId);
-    assert.equal(updated.title, 'Updated Title');
-    assert.equal(updated.notes, 'Updated Notes');
-  });
-
-  it('throws NOT_FOUND when updating or deleting an unknown release', async () => {
-    await assert.rejects(
-      () => releaseService.update('missing-id', { title: 'Nope' }),
-      (err) => err instanceof ReleaseStorageError && err.code === 'NOT_FOUND',
-    );
-    await assert.rejects(
-      () => releaseService.remove('missing-id'),
-      (err) => err instanceof ReleaseStorageError && err.code === 'NOT_FOUND',
+      () => releaseService.getAll(),
+      (err) => err instanceof ReleaseStorageError && err.code === 'INVALID_RESPONSE',
     );
   });
 });

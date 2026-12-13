@@ -60,7 +60,7 @@ export function ResetDemoModal({
                 Restore Demo Catalog?
               </h2>
               <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                This will overwrite your current local slate.
+                This will overwrite the current studio catalog.
               </p>
             </div>
           </div>
@@ -82,8 +82,8 @@ export function ResetDemoModal({
             <span className="font-mono font-medium text-[var(--text-primary)]">
               {releaseCount}
             </span>{' '}
-            {releaseCount === 1 ? 'release' : 'releases'} currently stored in this browser
-            with the 7 default StudioFlow sample projects.
+            {releaseCount === 1 ? 'release' : 'releases'} currently saved with the 7 default
+            StudioFlow sample projects.
           </p>
 
           {error && (
