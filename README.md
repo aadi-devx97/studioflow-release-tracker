@@ -43,5 +43,5 @@ npm run build
 
 - **Frontend:** React + TypeScript + Vite + Tailwind CSS. `frontend/src/services/releaseService.ts` calls the REST API through `frontend/src/config/api.ts` (`VITE_API_BASE_URL`). Loading, retry and action errors are surfaced in the existing UI.
 - **Backend:** Express + Mongoose in `backend/`. The `Release` model validates every field and nested deliverable. The API uses one response envelope: `{ data }` on success and `{ error: { code, message, details } }` on failure.
-- **Demo data:** The backend seeds the seven StudioFlow demo releases only when the database is empty. `POST /api/releases/reset-demo` restores them.
+- **Demo data:** The backend seeds the seven StudioFlow demo releases only when the database is empty. `POST /api/releases/reset-demo` restores them in development; in production that route returns `403`.
 - **Local UI state:** The theme preference stays in browser LocalStorage; release data lives in MongoDB.

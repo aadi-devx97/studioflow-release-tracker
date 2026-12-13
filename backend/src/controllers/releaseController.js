@@ -89,6 +89,11 @@ export const deleteRelease = asyncHandler(async (req, res) => {
 });
 
 export const resetDemo = asyncHandler(async (_req, res) => {
+  // This endpoint deletes every release, so never expose it in production.
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError(403, 'FORBIDDEN', 'The demo reset endpoint is disabled in production.');
+  }
+
   await Release.deleteMany({});
   const releases = await Release.insertMany(createSeedReleases());
   res.json({ data: releases });

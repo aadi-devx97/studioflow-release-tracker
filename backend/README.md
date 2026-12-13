@@ -41,8 +41,14 @@ the frontend.
    ```
 
 The demo catalog is inserted only when the `releases` collection is empty, so a
-server restart does not duplicate records. Use
-`POST /api/releases/reset-demo` to restore the seven sample releases.
+server restart does not duplicate records. In development, use
+`POST /api/releases/reset-demo` to restore the seven sample releases. The API
+returns `403 FORBIDDEN` for that route when `NODE_ENV=production`.
+
+The API starts before MongoDB is reachable. If the first connection fails, it
+retries with a growing delay (2 s, 4 s, 8 s, up to 30 s) until it connects, so
+no manual restart is needed. `/health` stays available and database routes
+return `503 DATABASE_UNAVAILABLE` while the database is disconnected.
 
 ## API
 
@@ -56,14 +62,14 @@ Base path: `/api`
 | POST   | `/releases`           | Create a release.                         |
 | PATCH  | `/releases/:id`       | Partially update a release.              |
 | DELETE | `/releases/:id`       | Delete a release.                        |
-| POST   | `/releases/reset-demo`| Replace all data with the demo catalog.  |
+| POST   | `/releases/reset-demo`| Replace all data with the demo catalog (development only). |
 
 Success responses use `{ "data": ... }`. Errors use
 `{ "error": { "code": "...", "message": "...", "details": [...] } }`.
 
 Status codes: `200` read/update, `201` create, `204` delete, `400` invalid id or
-body, `404` missing release or route, `409` duplicate catalog code, `503` database
-unavailable, `500` unexpected error.
+body, `403` demo reset in production, `404` missing release or route, `409`
+duplicate catalog code, `503` database unavailable, `500` unexpected error.
 
 ## Structure
 
